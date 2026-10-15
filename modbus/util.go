@@ -23,8 +23,9 @@ func encodeBools(values []bool) []byte {
 }
 
 func decodeBools(b []byte, count uint16) ([]bool, error) {
-	if len(b)*8 < int(count) {
-		return nil, fmt.Errorf("expected %d bits, got %d", count, len(b)*8)
+	expected := (int(count) + 7) / 8
+	if len(b) != expected {
+		return nil, fmt.Errorf("expected %d bytes, got %d", expected, len(b))
 	}
 	values := make([]bool, int(count))
 	for i := range values {
