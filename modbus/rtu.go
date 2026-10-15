@@ -20,6 +20,7 @@ type ModbusRtuClientHandler struct {
 
 	sendMutex sync.Mutex
 	lastIO    time.Time
+	buf       [260]byte
 }
 
 func NewModbusRtuClientHandler(path string, cfg uart.Config, opts ...Option) (*ModbusRtuClientHandler, error) {
@@ -50,8 +51,8 @@ func frameGap(baudrate int) time.Duration {
 	if baudrate > 19200 {
 		return 1750 * time.Microsecond
 	}
-	// 11 bits per character, 3.5 characters.
-	return time.Duration(38_500_000/baudrate) * time.Microsecond
+	// 11 bits per character, 3.5 characters (38.5 bit times).
+	return 38_500 * time.Millisecond / time.Duration(baudrate)
 }
 
 func (h *ModbusRtuClientHandler) Close() error {
@@ -59,17 +60,16 @@ func (h *ModbusRtuClientHandler) Close() error {
 }
 
 func (h *ModbusRtuClientHandler) readFrame() (*message, error) {
-	var buf [260]byte
-	if _, err := io.ReadFull(h.port, buf[:3]); err != nil {
+	if _, err := io.ReadFull(h.port, h.buf[:3]); err != nil {
 		return nil, err
 	}
 
-	code := buf[1]
+	code := h.buf[1]
 	remain := 2
 	if code&0x80 == 0 {
 		switch code {
 		case FnReadDiscreteInputs, FnReadCoils, FnReadInputRegisters, FnReadHoldingRegisters, FnReadWriteRegisters:
-			remain += int(buf[2])
+			remain += int(h.buf[2])
 		case FnWriteCoil, FnWriteCoils, FnWriteRegister, FnWriteRegisters:
 			remain += 3
 		case FnMaskWriteRegister:
@@ -80,11 +80,11 @@ func (h *ModbusRtuClientHandler) readFrame() (*message, error) {
 	}
 
 	total := 3 + remain
-	if _, err := io.ReadFull(h.port, buf[3:total]); err != nil {
+	if _, err := io.ReadFull(h.port, h.buf[3:total]); err != nil {
 		return nil, err
 	}
 
-	adu := buf[:total]
+	adu := h.buf[:total]
 	if err := h.verifyCRC(adu); err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (h *ModbusRtuClientHandler) encodeFrame(msg *message) ([]byte, error) {
 		return nil, errors.New("pdu length too large")
 	}
 
-	adu := make([]byte, len(data)+4)
+	adu := h.buf[:len(data)+4]
 	adu[0] = msg.slaveId
 	adu[1] = msg.code
 	copy(adu[2:], data)
@@ -172,20 +172,20 @@ func parseResponse(req, resp *message) ([]byte, error) {
 		if len(resp.data) < 1 {
 			return nil, errors.New("invalid response data")
 		}
-		return resp.data[1:], nil
+		return bytes.Clone(resp.data[1:]), nil
 	case FnWriteCoil, FnWriteRegister, FnWriteCoils, FnWriteRegisters:
 		// Echo of address + value/quantity.
 		if len(req.data) < 4 || !bytes.Equal(resp.data, req.data[:4]) {
 			return nil, errors.New("write response echo mismatch")
 		}
-		return resp.data, nil
+		return bytes.Clone(resp.data), nil
 	case FnMaskWriteRegister:
 		if !bytes.Equal(resp.data, req.data) {
 			return nil, errors.New("write response echo mismatch")
 		}
-		return resp.data, nil
+		return bytes.Clone(resp.data), nil
 	default:
-		return resp.data, nil
+		return bytes.Clone(resp.data), nil
 	}
 }
 
