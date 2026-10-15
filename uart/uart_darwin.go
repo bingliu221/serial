@@ -47,18 +47,21 @@ var baudrateOptions = map[int]uint32{
 func setTermio(fd uintptr, c *config) error {
 	// On darwin the B* constants are the literal baud values and overlap with
 	// Cflag bits, so the speed must only go into Ispeed/Ospeed.
+	// TIOCSETA rejects speeds above 230400 with EINVAL, so clamp here and
+	// apply higher speeds via IOSSIOSPEED below.
+	speed := uint64(min(c.FlagBaudrate, syscall.B230400))
 	t := syscall.Termios{
 		Iflag:  syscall.IGNPAR,
 		Cflag:  syscall.CREAD | syscall.CLOCAL | uint64(c.FlagDataBits|c.FlagStopBits|c.FlagParity),
-		Ispeed: uint64(c.FlagBaudrate),
-		Ospeed: uint64(c.FlagBaudrate),
+		Ispeed: speed,
+		Ospeed: speed,
 	}
 	if err := ioctlPtr(fd, syscall.TIOCSETA, unsafe.Pointer(&t)); err != nil {
 		return err
 	}
 
 	if c.FlagBaudrate > syscall.B230400 {
-		speed := uint64(c.FlagBaudrate) // speed_t is 8 bytes
+		speed = uint64(c.FlagBaudrate) // speed_t is 8 bytes
 		if err := ioctlPtr(fd, IOSSIOSPEED, unsafe.Pointer(&speed)); err != nil {
 			return err
 		}
