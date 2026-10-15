@@ -178,14 +178,14 @@ func parseResponse(req, resp *message) ([]byte, error) {
 		if len(req.data) < 4 || !bytes.Equal(resp.data, req.data[:4]) {
 			return nil, errors.New("write response echo mismatch")
 		}
-		return nil, nil
+		return resp.data, nil
 	case FnMaskWriteRegister:
 		if !bytes.Equal(resp.data, req.data) {
 			return nil, errors.New("write response echo mismatch")
 		}
-		return nil, nil
+		return resp.data, nil
 	default:
-		return nil, nil
+		return resp.data, nil
 	}
 }
 

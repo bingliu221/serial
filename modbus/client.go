@@ -109,6 +109,11 @@ func (c *ModbusClient) WriteRegisters(ctx context.Context, slaveId byte, address
 	return err
 }
 
+func (c *ModbusClient) MaskWriteRegister(ctx context.Context, slaveId byte, address uint16, andMask uint16, orMask uint16) error {
+	_, err := c.request(ctx, slaveId, FnMaskWriteRegister, encodeUint16s(address, andMask, orMask))
+	return err
+}
+
 func (c *ModbusClient) ReadWriteRegisters(ctx context.Context, slaveId byte, readAddress uint16, readCount uint16, writeAddress uint16, writeValues []uint16) ([]uint16, error) {
 	if readCount < 1 || readCount > 125 {
 		return nil, fmt.Errorf("read register count %d out of range (1..125)", readCount)
