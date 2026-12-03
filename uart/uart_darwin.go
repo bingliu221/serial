@@ -56,6 +56,7 @@ func setTermio(fd uintptr, c *config) error {
 		Ispeed: speed,
 		Ospeed: speed,
 	}
+	t.Cc[syscall.VMIN] = 1
 	if err := ioctlPtr(fd, syscall.TIOCSETA, unsafe.Pointer(&t)); err != nil {
 		return err
 	}

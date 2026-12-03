@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"time"
 
@@ -96,30 +97,41 @@ func (h *ModbusRtuClientHandler) readFrame() (*message, error) {
 	}, nil
 }
 
-func (h *ModbusRtuClientHandler) readWithContext(ctx context.Context) (*message, error) {
-	deadline, _ := ctx.Deadline()
+func (h *ModbusRtuClientHandler) readWithContext(ctx context.Context, deadline time.Time) (*message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := h.port.SetReadDeadline(deadline); err != nil {
 		return nil, err
 	}
 
-	fired := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		defer close(fired)
-		_ = h.port.SetReadDeadline(time.Now())
-	})
-	defer func() {
-		// If the callback already started, wait for it so it cannot touch
-		// the deadline of a later request.
-		if !stop() {
-			<-fired
-		}
-		_ = h.port.SetReadDeadline(time.Time{})
-	}()
+	if ctx.Done() != nil {
+		fired := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(fired)
+			_ = h.port.SetReadDeadline(time.Now())
+		})
+		defer func() {
+			// If the callback already started, wait for it so it cannot touch
+			// the deadline of a later request.
+			if !stop() {
+				<-fired
+			}
+			_ = h.port.SetReadDeadline(time.Time{})
+		}()
+	} else if !deadline.IsZero() {
+		defer func() {
+			_ = h.port.SetReadDeadline(time.Time{})
+		}()
+	}
 
 	resp, err := h.readFrame()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, context.DeadlineExceeded
 		}
 		return nil, err
 	}
@@ -127,6 +139,16 @@ func (h *ModbusRtuClientHandler) readWithContext(ctx context.Context) (*message,
 }
 
 func (h *ModbusRtuClientHandler) encodeFrame(msg *message) ([]byte, error) {
+	switch msg.code {
+	case FnReadCoils, FnReadDiscreteInputs, FnReadHoldingRegisters, FnReadInputRegisters, FnReadWriteRegisters:
+		if msg.slaveId == 0 {
+			return nil, errors.New("broadcast not supported for read function")
+		}
+	case FnWriteCoil, FnWriteRegister, FnWriteCoils, FnWriteRegisters, FnMaskWriteRegister:
+	default:
+		return nil, fmt.Errorf("%w: %#02x", ErrUnsupportedFunction, msg.code)
+	}
+
 	data := msg.data
 	if len(data) > 252 {
 		return nil, errors.New("pdu length too large")
@@ -254,13 +276,12 @@ func (h *ModbusRtuClientHandler) Send(ctx context.Context, req *message) ([]byte
 		return nil, nil
 	}
 
-	if _, ok := ctx.Deadline(); !ok && h.responseTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, h.responseTimeout)
-		defer cancel()
+	deadline, ok := ctx.Deadline()
+	if !ok && h.responseTimeout > 0 {
+		deadline = time.Now().Add(h.responseTimeout)
 	}
 
-	resp, err := h.readWithContext(ctx)
+	resp, err := h.readWithContext(ctx, deadline)
 	h.lastIO = time.Now()
 	if err != nil {
 		return nil, err

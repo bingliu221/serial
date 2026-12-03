@@ -78,7 +78,16 @@ func ioctl(fd, req, arg uintptr) error {
 }
 
 func ioctlPtr(fd, req uintptr, arg unsafe.Pointer) error {
-	return ioctl(fd, req, uintptr(arg))
+	for {
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg))
+		if errno == syscall.EINTR {
+			continue
+		}
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	}
 }
 
 func open(filename string, c *config) (Port, error) {

@@ -36,10 +36,13 @@ var baudrateOptions = map[int]uint32{
 
 func setTermio(fd uintptr, c *config) error {
 	// The speed is carried by the CBAUD bits of Cflag.
-	t := syscall.Termios{
+	// VMIN = 1 makes an empty non-canonical read return EAGAIN under
+	// O_NONBLOCK instead of 0 (which os.File treats as io.EOF).
+	t := termios{
 		Iflag: syscall.IGNPAR,
 		Cflag: syscall.CREAD | syscall.CLOCAL | c.FlagDataBits | c.FlagBaudrate | c.FlagStopBits | c.FlagParity,
 	}
+	t.Cc[syscall.VMIN] = 1
 	return ioctlPtr(fd, syscall.TCSETS, unsafe.Pointer(&t))
 }
 
